@@ -1,0 +1,21 @@
+# Lakeflow Declarative Pipeline (formerly Delta Live Tables) implementing the
+# bronze -> silver -> gold medallion flow, including an SCD Type 2 customer
+# dimension driven by a CDC event feed.
+resources:
+  pipelines:
+    lakehouse_pipeline:
+      name: ${bundle.name}-pipeline
+      serverless: true
+      catalog: ${var.catalog}
+      schema: ${var.schema}
+      continuous: false
+      libraries:
+        - file:
+            path: ../src/dlt_pipelines/01_bronze.py
+        - file:
+            path: ../src/dlt_pipelines/02_silver.py
+        - file:
+            path: ../src/dlt_pipelines/03_gold.py
+      configuration:
+        # Read by the pipeline code — keeps paths out of the source files.
+        raw_data_path: /Volumes/${var.catalog}/${var.schema}/raw

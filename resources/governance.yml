@@ -1,0 +1,23 @@
+# Governance as code: the schema, the raw landing volume, and their grants
+# ship with the bundle instead of living as tribal knowledge in the UI.
+resources:
+  schemas:
+    lakehouse:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: >
+        Medallion lakehouse managed by the lakehouse-starter Asset Bundle.
+        Deployed via CI/CD — do not edit tables in this schema by hand.
+      # Example grants — replace the principals with your own account groups.
+      # grants:
+      #   - principal: data-engineers
+      #     privileges: [ALL_PRIVILEGES]
+      #   - principal: analysts
+      #     privileges: [USE_SCHEMA, SELECT]
+
+  volumes:
+    raw:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.lakehouse.name}
+      name: raw
+      comment: Landing zone for raw files ingested by Auto Loader.

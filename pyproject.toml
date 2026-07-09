@@ -1,0 +1,40 @@
+[project]
+name = "lakehouse-starter"
+version = "0.1.0"
+description = "Production-grade Databricks Asset Bundles template: DLT medallion pipeline, CDC/SCD2, locally testable PySpark, CI/CD"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Byamba Enkhbat" }]
+
+# Runtime dependencies are intentionally empty: on Databricks the runtime
+# provides Spark. Everything below is for local development and CI only.
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pyspark>=3.5,<4",
+    "pytest>=8",
+    "ruff>=0.5",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["lakehouse_starter*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+# DLT pipeline files reference the runtime-injected `spark` global and import
+# after sys.path setup; both are flagged inline with noqa instead of globally.
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]

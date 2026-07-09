@@ -1,0 +1,40 @@
+# Deploys the bundle from CI. Requires two repository settings:
+#   - variable  DATABRICKS_HOST   (e.g. https://xxx.cloud.databricks.com)
+#   - secret    DATABRICKS_TOKEN  (PAT or service-principal token)
+#
+# main branch  -> dev target (continuous delivery to a shared dev workspace)
+# manual run   -> choose the target (use prod for releases)
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Bundle target to deploy
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+concurrency: deploy-${{ github.event.inputs.target || 'dev' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # Skips silently on forks / repos where the host variable isn't configured.
+    if: ${{ vars.DATABRICKS_HOST != '' }}
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      TARGET: ${{ github.event.inputs.target || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: databricks/setup-cli@main
+
+      - name: Validate
+        run: databricks bundle validate -t "$TARGET"
+
+      - name: Deploy
+        run: databricks bundle deploy -t "$TARGET"

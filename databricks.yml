@@ -1,0 +1,41 @@
+# Databricks Asset Bundle — lakehouse-starter
+# Docs: https://docs.databricks.com/dev-tools/bundles/
+#
+# Quickstart:
+#   databricks auth login --host https://<your-workspace>.cloud.databricks.com
+#   databricks bundle deploy -t dev
+#   databricks bundle run lakehouse_job -t dev
+bundle:
+  name: lakehouse-starter
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog that owns everything this bundle creates.
+    default: main
+  schema:
+    description: Schema for all tables, the raw volume, and the pipeline target.
+    default: lakehouse_starter
+
+targets:
+  dev:
+    default: true
+    # Development mode prefixes resource names with your username, pauses
+    # schedules, and allows quick teardown with `databricks bundle destroy`.
+    mode: development
+    # Auth comes from your `databricks auth login` DEFAULT profile, or from
+    # DATABRICKS_HOST / DATABRICKS_TOKEN environment variables.
+
+  prod:
+    mode: production
+    variables:
+      schema: lakehouse_starter_prod
+    workspace:
+      # Production deploys go to a shared path, not a user home, so the
+      # deployment isn't tied to whoever ran it.
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    # Recommended: run production as a service principal instead of a user.
+    # run_as:
+    #   service_principal_name: "<application-id>"

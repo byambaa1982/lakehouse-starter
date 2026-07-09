@@ -1,0 +1,22 @@
+# Daily job: land a fresh batch of sample data, then refresh the pipeline.
+# In dev mode the trigger is paused automatically; run it on demand with:
+#   databricks bundle run lakehouse_job -t dev
+resources:
+  jobs:
+    lakehouse_job:
+      name: ${bundle.name}-job
+      trigger:
+        periodic:
+          interval: 1
+          unit: DAYS
+      tasks:
+        - task_key: seed_sample_data
+          notebook_task:
+            notebook_path: ../src/jobs/seed_sample_data.py
+            base_parameters:
+              raw_path: /Volumes/${var.catalog}/${var.schema}/raw
+        - task_key: refresh_pipeline
+          depends_on:
+            - task_key: seed_sample_data
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.lakehouse_pipeline.id}
