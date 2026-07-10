@@ -65,27 +65,37 @@ def make_orders(n: int) -> list[dict]:
     return rows
 
 
-def make_customer_events(n: int) -> list[dict]:
-    rows = []
-    for _ in range(n):
-        op = RNG.choices(["INSERT", "UPDATE", "DELETE"], weights=[3, 6, 1])[0]
+def _customer_event(customer_id: str, op: str) -> dict:
+    return {
+        "customer_id": customer_id,
+        "name": f"{RNG.choice(FIRST_NAMES)} {RNG.choice(LAST_NAMES)}",
+        "email": f"user{RNG.randint(1, 9999)}@example.com",
+        "tier": RNG.choice(TIERS),
+        "op": op,
+        "event_ts": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def make_customer_events(n: int, initial_load: bool) -> list[dict]:
+    if initial_load:
+        return [_customer_event(customer_id, "INSERT") for customer_id in CUSTOMER_POOL]
+
+    # Always update the README example customer so a second run visibly
+    # demonstrates SCD Type 2 history.
+    rows = [_customer_event("C0001", "UPDATE")]
+    time.sleep(0.001)
+    for _ in range(n - 1):
+        op = RNG.choices(["UPDATE", "DELETE"], weights=[9, 1])[0]
         # time.time_ns keeps sequence_by strictly increasing within a batch
-        rows.append(
-            {
-                "customer_id": RNG.choice(CUSTOMER_POOL),
-                "name": f"{RNG.choice(FIRST_NAMES)} {RNG.choice(LAST_NAMES)}",
-                "email": f"user{RNG.randint(1, 9999)}@example.com",
-                "tier": RNG.choice(TIERS),
-                "op": op,
-                "event_ts": datetime.now(timezone.utc).isoformat(),
-            }
-        )
+        rows.append(_customer_event(RNG.choice(CUSTOMER_POOL), op))
         time.sleep(0.001)
     return rows
 
 
 orders_file = _write_jsonl(f"{RAW_PATH}/orders", make_orders(RNG.randint(80, 150)))
-cdc_file = _write_jsonl(f"{RAW_PATH}/customers_cdc", make_customer_events(RNG.randint(20, 40)))
+cdc_directory = f"{RAW_PATH}/customers_cdc"
+initial_load = not any(Path(cdc_directory).glob("*.json"))
+cdc_file = _write_jsonl(cdc_directory, make_customer_events(RNG.randint(20, 40), initial_load))
 
 print(f"Wrote orders batch:        {orders_file}")
 print(f"Wrote customer CDC batch:  {cdc_file}")

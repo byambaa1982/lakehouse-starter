@@ -4,10 +4,17 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-teal.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 
-**A production-grade [Databricks Asset Bundles](https://docs.databricks.com/dev-tools/bundles/) template.**  
-Medallion architecture · CDC → SCD Type 2 · unit-testable PySpark · Unity Catalog governance as code · GitHub Actions CI/CD.
+**A deployable [Databricks Asset Bundle](https://docs.databricks.com/dev-tools/bundles/) for learning and starting production lakehouse projects.**  
+Medallion architecture · CDC → SCD Type 2 · locally tested PySpark · Unity Catalog governance as code · GitHub Actions CI/CD.
 
-`databricks bundle deploy` and you have a working end-to-end lakehouse — sample data generator included.
+Deploy it, run it, and query a working serverless lakehouse in four commands. No sample dataset or notebook imports required.
+
+## What you get
+
+- A **runnable reference architecture**, not disconnected snippets: one job lands realistic JSON events and refreshes the full pipeline.
+- A **repeatable CDC demo**: the first run creates 100 customers; later runs produce updates and deletes so SCD Type 2 history is immediately visible.
+- A **local development loop**: transformation tests run with plain `pytest` and PySpark, without a workspace or Databricks token.
+- A **deployment baseline**: dev/prod targets, serverless resources, Unity Catalog objects, grants examples, and opt-in GitHub Actions deployment.
 
 ## Architecture
 
@@ -21,8 +28,7 @@ flowchart LR
 
     subgraph BRONZE ["🥉 Bronze"]
         b1[bronze_orders]
-        b2[bronze_customers]
-        b3[bronze_customers_cdc]
+        b2[bronze_customers_cdc]
     end
 
     subgraph SILVER ["🥈 Silver"]
@@ -38,10 +44,8 @@ flowchart LR
     seed -->|each run| rv
     rv -->|Auto Loader| b1
     rv -->|Auto Loader| b2
-    rv -->|Auto Loader| b3
     b1 -->|expectations| s1
-    b2 -->|expectations| s2
-    b3 -->|apply_changes| s2
+    b2 -->|apply_changes| s2
     s1 --> g1
     s1 --> g2
     s2 --> g1
@@ -50,7 +54,7 @@ flowchart LR
 
 | Layer | Tables | Key technique |
 |-------|--------|---------------|
-| **Bronze** | `bronze_orders`, `bronze_customers`, `bronze_customers_cdc` | Auto Loader — incremental ingest from UC volume |
+| **Bronze** | `bronze_orders`, `bronze_customers_cdc` | Auto Loader — incremental ingest from UC volume |
 | **Silver** | `silver_orders` (CDF), `silver_customers` | DLT expectations · `apply_changes()` SCD Type 2 |
 | **Gold** | `gold_daily_revenue`, `gold_customer_revenue` | Pre-aggregated business metrics |
 
@@ -87,14 +91,23 @@ databricks bundle deploy -t dev
 databricks bundle run lakehouse_job -t dev
 ```
 
-Then open **Catalog Explorer → `main.lakehouse_starter`** (dev mode prefixes names with your username) and query:
+Then open **Catalog Explorer → `main.lakehouse_starter`** and query:
 
 ```sql
 SELECT * FROM gold_daily_revenue ORDER BY order_date DESC;
-SELECT * FROM silver_customers WHERE customer_id = 'C0001' ORDER BY __START_AT;  -- full SCD2 history
+SELECT * FROM gold_customer_revenue ORDER BY lifetime_value DESC LIMIT 10;
 ```
 
-Run the job again — Auto Loader picks up only the new files, and the customer dimension accrues history.
+Run the job a second time, then inspect the guaranteed demo customer to see SCD Type 2 history:
+
+```sql
+SELECT customer_id, name, tier, __START_AT, __END_AT
+FROM silver_customers
+WHERE customer_id = 'C0001'
+ORDER BY __START_AT;
+```
+
+Auto Loader ingests only the new files; `C0001` receives an update and retains both versions.
 
 > Using a different catalog? `databricks bundle deploy -t dev --var="catalog=my_catalog"`
 
