@@ -166,6 +166,10 @@ Unit tests and lint run on every PR with no configuration. To enable `bundle val
 2. **Add a table** — declare it in `src/dlt_pipelines/`, put its logic in `transforms.py`, write the test first.
 3. **Add an environment** — copy the `prod` target in `databricks.yml` (e.g. `staging`), CI/CD picks it up with `-t staging`.
 
+## Contributing
+
+Issues and focused pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, design rules, and the checks expected before review.
+
 ## FAQ
 
 **Does this cost money to run?**  
