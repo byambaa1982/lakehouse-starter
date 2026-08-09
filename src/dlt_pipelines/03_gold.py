@@ -1,9 +1,9 @@
 """Gold layer: business-ready aggregates for BI and downstream consumers."""
 
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# `__file__` is undefined in the DLT runtime; see the note in 02_silver.py.
+sys.path.insert(0, f"{spark.conf.get('source_path')}/src")  # noqa: F821 - `spark` is provided by the DLT runtime
 
 import dlt  # noqa: E402
 

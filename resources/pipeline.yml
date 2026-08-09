@@ -24,3 +24,7 @@ resources:
         # volume_path resolves to the volume this bundle actually deployed, so
         # dev and prod each read their own landing zone.
         raw_data_path: ${resources.volumes.raw.volume_path}
+        # Root of the synced repo in the workspace. The silver/gold files add
+        # "<source_path>/src" to sys.path so they can import lakehouse_starter;
+        # they cannot use __file__, which the DLT runtime does not define.
+        source_path: ${workspace.file_path}

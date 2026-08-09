@@ -158,7 +158,9 @@ if pipeline is None:
         continuous=False,
         development=True,
         libraries=[PipelineLibrary(file=FileLibrary(path=p)) for p in pipeline_sources],
-        configuration={"raw_data_path": RAW_PATH},
+        # source_path lets the silver/gold files import lakehouse_starter — the
+        # DLT runtime defines no __file__, so the root has to be passed in.
+        configuration={"raw_data_path": RAW_PATH, "source_path": f"/Workspace{repo_root}"},
     )
     pipeline_id = created.pipeline_id
     print(f"Created pipeline {PIPELINE_NAME} ({pipeline_id})")
