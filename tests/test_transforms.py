@@ -1,7 +1,7 @@
 """Unit tests for the shared transformation library.
 
 These run on a laptop or in CI with plain pyspark — no Databricks workspace,
-which is the whole point of keeping business logic out of the pipeline files.
+which is the whole point of keeping business logic out of the pipeline files. test
 """
 
 from datetime import datetime
@@ -14,7 +14,7 @@ def _orders(spark, rows):
         rows, "order_id string, customer_id string, order_ts string, amount double, status string"
     )
 
-
+#test
 def test_clean_orders_normalizes_status_and_derives_order_date(spark):
     df = _orders(spark, [("o1", "c1", "2026-07-01T10:30:00", 42.0, "  COMPLETED ")])
     row = transforms.clean_orders(df).first()
