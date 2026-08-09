@@ -11,6 +11,16 @@ bundle:
 include:
   - resources/*.yml
 
+# Only ship what the workspace actually runs. Gitignored paths (caches, .venv,
+# egg-info) are skipped automatically; these are tracked files with no runtime
+# role, so uploading them just slows every deploy and clutters the workspace.
+sync:
+  exclude:
+    - tests
+    - .github
+    - CONTRIBUTING.md
+    - LICENSE
+
 variables:
   catalog:
     description: >
