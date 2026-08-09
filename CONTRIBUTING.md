@@ -13,7 +13,10 @@ Please open an issue before starting a large feature or changing the architectur
 
 ## Local checks
 
-Python 3.10+ and Java 17 are required for the local PySpark tests.
+Python 3.10–3.12 and Java 17 are required for the local PySpark tests. Python
+3.13 is excluded because `pyspark<4` publishes no wheel for it; on 3.13 the
+Spark workers crash with `SocketException: Connection reset`. Also make sure no
+stale `SPARK_HOME` is set — PySpark prefers it over its bundled Spark.
 
 ```bash
 pip install -e ".[dev]"

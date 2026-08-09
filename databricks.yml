@@ -13,10 +13,17 @@ include:
 
 variables:
   catalog:
-    description: Unity Catalog catalog that owns everything this bundle creates.
-    default: main
+    description: >
+      Unity Catalog catalog that owns everything this bundle creates. It must
+      already exist — Asset Bundles can create schemas and volumes, but not
+      catalogs. Override with --var="catalog=my_catalog".
+    default: dev_catalog
   schema:
-    description: Schema for all tables, the raw volume, and the pipeline target.
+    description: >
+      Schema for all tables, the raw volume, and the pipeline target. In `dev`
+      mode the deployed schema is prefixed with your username, so never build
+      paths from this variable directly — reference
+      ${resources.schemas.lakehouse.name} or ${resources.volumes.raw.volume_path}.
     default: lakehouse_starter
 
 targets:
@@ -31,6 +38,7 @@ targets:
   prod:
     mode: production
     variables:
+      catalog: prod_catalog
       schema: lakehouse_starter_prod
     workspace:
       # Production deploys go to a shared path, not a user home, so the

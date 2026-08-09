@@ -7,7 +7,10 @@ resources:
       name: ${bundle.name}-pipeline
       serverless: true
       catalog: ${var.catalog}
-      schema: ${var.schema}
+      # Reference the schema *resource*, not ${var.schema}: development mode
+      # renames the deployed schema (dev_<user>_<schema>) and only the resource
+      # reference follows that rename.
+      schema: ${resources.schemas.lakehouse.name}
       continuous: false
       libraries:
         - file:
@@ -18,4 +21,10 @@ resources:
             path: ../src/dlt_pipelines/03_gold.py
       configuration:
         # Read by the pipeline code — keeps paths out of the source files.
-        raw_data_path: /Volumes/${var.catalog}/${var.schema}/raw
+        # volume_path resolves to the volume this bundle actually deployed, so
+        # dev and prod each read their own landing zone.
+        raw_data_path: ${resources.volumes.raw.volume_path}
+        # Root of the synced repo in the workspace. The silver/gold files add
+        # "<source_path>/src" to sys.path so they can import lakehouse_starter;
+        # they cannot use __file__, which the DLT runtime does not define.
+        source_path: ${workspace.file_path}

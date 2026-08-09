@@ -74,7 +74,7 @@ Most Databricks examples show a notebook. Production teams need answers to harde
 
 ## Quickstart
 
-**Prereqs:** a Databricks workspace with Unity Catalog and serverless enabled, and the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/install.html) v0.230+.
+**Prereqs:** a Databricks workspace with Unity Catalog and serverless enabled, an existing catalog to deploy into (bundles create schemas and volumes, but not catalogs), and the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/install.html) v0.230+.
 
 ```bash
 # 1. Clone (or click "Use this template" on GitHub)
@@ -89,9 +89,16 @@ databricks bundle deploy -t dev
 
 # 4. Run: seeds sample data, then refreshes the pipeline
 databricks bundle run lakehouse_job -t dev
+
+# 5. Optional: walk the result layer by layer in notebooks
+databricks bundle run lakehouse_demo_job -t dev
 ```
 
-Then open **Catalog Explorer → `main.lakehouse_starter`** and query:
+`dev` deploys into `${catalog}.dev_<your-username>_lakehouse_starter` — development
+mode sandboxes the schema so several people can deploy the same bundle into one
+catalog. `databricks bundle summary -t dev` prints the exact names and links.
+
+Open **Catalog Explorer** at that schema and query:
 
 ```sql
 SELECT * FROM gold_daily_revenue ORDER BY order_date DESC;
@@ -110,6 +117,24 @@ ORDER BY __START_AT;
 Auto Loader ingests only the new files; `C0001` receives an update and retains both versions.
 
 > Using a different catalog? `databricks bundle deploy -t dev --var="catalog=my_catalog"`
+> The defaults are `dev_catalog` for `dev` and `prod_catalog` for `prod`.
+
+### The notebooks
+
+`notebooks/` is a guided tour of what the pipeline built — every notebook reads
+the **real Unity Catalog tables**, never a hand-written sample:
+
+| Notebook | Shows |
+|---|---|
+| `01_bronze_demo` | Which files Auto Loader consumed, lineage columns, the raw quality problems bronze preserves |
+| `02_silver_demo` | `transforms` re-run on real bronze rows, which rows each expectation drops, SCD Type 2 history |
+| `03_gold_demo` | Aggregates recomputed from silver and **reconciled** against the published `gold_*` tables |
+| `04_pipeline_observability` | Expectation pass/fail counts and update outcomes from the DLT event log |
+| `transforms_demo` | The transform library step by step, on rows sampled from `bronze_orders` |
+
+`lakehouse_demo_job` runs them in order and passes the deployed catalog/schema in,
+so they work without editing widgets. Running one by hand? Set its `catalog` and
+`schema` widgets to the names from `bundle summary`.
 
 ## Local development — no cluster required
 
@@ -118,6 +143,11 @@ pip install -e ".[dev]"
 pytest        # unit tests on local PySpark
 ruff check .  # lint
 ```
+
+Use **Python 3.10–3.12** and a JDK 17: PySpark 3.5 has no Python 3.13 build, and
+on 3.13 its workers die with `SocketException: Connection reset`. If a stale
+`SPARK_HOME` points at an old Spark install, unset it — PySpark prefers it over
+the pip-installed copy.
 
 **The rule that makes this possible:** pipeline files declare tables; the transforms library does the work.  
 [`src/dlt_pipelines/`](src/dlt_pipelines/) contains only `@dlt.table` declarations, expectations, and CDC wiring. Every join, aggregation, and cleaning rule lives in [`src/lakehouse_starter/transforms.py`](src/lakehouse_starter/transforms.py) as `DataFrame → DataFrame` functions — tests run in seconds on a laptop, CI never needs a Databricks token.
@@ -131,7 +161,9 @@ The same `ORDER_EXPECTATIONS` dict is enforced by DLT at runtime **and** [exerci
 ├── resources/
 │   ├── governance.yml          # UC schema + raw volume + grants, as code
 │   ├── pipeline.yml            # the DLT pipeline (serverless)
-│   └── job.yml                 # daily job: seed data → refresh pipeline
+│   ├── job.yml                 # daily job: seed data → refresh pipeline
+│   └── demo_job.yml            # on-demand job: run the walkthrough notebooks
+├── notebooks/                  # guided tour, reading the real UC tables
 ├── src/
 │   ├── dlt_pipelines/          # thin table declarations (bronze / silver / gold)
 │   ├── jobs/                   # sample-data seeder

@@ -1,0 +1,37 @@
+# On-demand job that runs the walkthrough notebooks against the tables this
+# bundle deployed. Unscheduled — it explains and verifies the lakehouse, it
+# doesn't build it. Run it after lakehouse_job has populated the tables:
+#   databricks bundle run lakehouse_demo_job -t dev
+#
+# Every task is handed the *deployed* schema name and the workspace source root,
+# so the notebooks never have to guess where the tables or `src/` live.
+resources:
+  jobs:
+    lakehouse_demo_job:
+      name: ${bundle.name}-demo
+      tasks:
+        - task_key: bronze_demo
+          notebook_task:
+            notebook_path: ../notebooks/01_bronze_demo.py
+            base_parameters: &demo_parameters
+              catalog: ${var.catalog}
+              schema: ${resources.schemas.lakehouse.name}
+              source_root: ${workspace.file_path}
+        - task_key: silver_demo
+          depends_on:
+            - task_key: bronze_demo
+          notebook_task:
+            notebook_path: ../notebooks/02_silver_demo.py
+            base_parameters: *demo_parameters
+        - task_key: gold_demo
+          depends_on:
+            - task_key: silver_demo
+          notebook_task:
+            notebook_path: ../notebooks/03_gold_demo.py
+            base_parameters: *demo_parameters
+        - task_key: pipeline_observability
+          depends_on:
+            - task_key: gold_demo
+          notebook_task:
+            notebook_path: ../notebooks/04_pipeline_observability.py
+            base_parameters: *demo_parameters

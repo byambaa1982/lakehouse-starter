@@ -6,11 +6,11 @@ plain pytest can reach them.
 """
 
 import sys
-from pathlib import Path
 
-# Make the shared library importable when DLT executes this file from the
-# workspace. parents[1] == src/, which contains lakehouse_starter/.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Make the shared library importable. DLT executes pipeline source as notebook
+# cells, so `__file__` does not exist here — the root is passed in as the
+# `source_path` pipeline configuration value instead (see resources/pipeline.yml).
+sys.path.insert(0, f"{spark.conf.get('source_path')}/src")  # noqa: F821 - `spark` is provided by the DLT runtime
 
 import dlt  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402

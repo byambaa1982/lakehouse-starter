@@ -1,68 +1,91 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # transforms.py — interactive demo
+# MAGIC # transforms.py — step through the library on real data
 # MAGIC
-# MAGIC This notebook exercises the pure functions in `src/lakehouse_starter/transforms.py`
-# MAGIC against a small in-memory sample, so you can explore the transformations
-# MAGIC without running the pipeline. The module itself stays a plain Python file
-# MAGIC (that's deliberate — the DLT pipeline files and the pytest suite import it),
-# MAGIC while this file carries the `# Databricks notebook source` marker and opens
-# MAGIC as a notebook in the workspace.
+# MAGIC This notebook walks `src/lakehouse_starter/transforms.py` one function at a
+# MAGIC time, using rows from the real `bronze_orders` table as input. The module
+# MAGIC itself stays a plain Python file — that is deliberate, since the DLT
+# MAGIC pipeline files and the pytest suite both import it — while this file
+# MAGIC carries the `# Databricks notebook source` marker and opens as a notebook.
+# MAGIC
+# MAGIC For the layer-by-layer tour, use `01_bronze_demo` → `03_gold_demo` instead.
 
 # COMMAND ----------
 
-# DBTITLE 1,Cell 2
-import sys
 import os
+import sys
 
-# Make src/ importable when this notebook runs from a Git folder.
-notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
-project_root = os.path.dirname(os.path.dirname(notebook_path))
-sys.path.insert(0, f"/Workspace{project_root}/src")
+dbutils.widgets.text("catalog", "dev_catalog")  # noqa: F821 - `dbutils` is provided by the notebook runtime
+dbutils.widgets.text("schema", "lakehouse_starter")  # noqa: F821
+dbutils.widgets.text("source_root", "")  # noqa: F821
+dbutils.widgets.text("sample_rows", "10")  # noqa: F821
 
-from lakehouse_starter import transforms
+CATALOG = dbutils.widgets.get("catalog")  # noqa: F821
+SCHEMA = dbutils.widgets.get("schema")  # noqa: F821
+SAMPLE_ROWS = int(dbutils.widgets.get("sample_rows"))  # noqa: F821
+
+
+def project_root() -> str:
+    """Locate the repo root so `src/` is importable from a Git folder or a job."""
+    override = dbutils.widgets.get("source_root").rstrip("/")  # noqa: F821
+    if override:
+        return override
+    path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
+    return f"/Workspace{os.path.dirname(os.path.dirname(path))}"
+
+
+sys.path.insert(0, f"{project_root()}/src")
+
+from pyspark.sql import functions as F  # noqa: E402
+
+from lakehouse_starter import transforms  # noqa: E402
+
+spark.sql(f"USE CATALOG {CATALOG}")  # noqa: F821 - `spark` is provided by the notebook runtime
+spark.sql(f"USE SCHEMA {SCHEMA}")  # noqa: F821
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Sample raw orders
-# MAGIC Deliberately messy: mixed-case / padded statuses, string amounts and timestamps.
+# MAGIC ## Raw orders, straight from bronze
+# MAGIC Genuinely messy: the seeder plants a NULL `order_id` and a negative
+# MAGIC `amount` in every batch, and Auto Loader preserves whatever the JSON said.
+# MAGIC We take a small deterministic sample plus every known-bad row, so the
+# MAGIC downstream cells always have something to show.
 
 # COMMAND ----------
 
-raw_orders = spark.createDataFrame(  # noqa: F821 - `spark` is provided by the notebook runtime
-    [
-        ("o-1", "c-1", "COMPLETED ", "120.50", "2026-08-01T10:15:00"),
-        ("o-2", "c-1", "completed", "80.00", "2026-08-01T18:30:00"),
-        ("o-3", "c-2", "Cancelled", "45.99", "2026-08-02T09:00:00"),
-        ("o-4", "c-3", "pending", "300.00", "2026-08-02T14:45:00"),
-        ("o-5", None, "completed", "10.00", "2026-08-03T08:20:00"),
-    ],
-    ["order_id", "customer_id", "status", "amount", "order_ts"],
-)
-display(raw_orders)  # noqa: F821
+bronze_orders = spark.table("bronze_orders")  # noqa: F821
+bad_rows = bronze_orders.filter(F.col("order_id").isNull() | (F.col("amount") <= 0))
+raw_orders = bronze_orders.orderBy("order_id").limit(SAMPLE_ROWS).unionByName(bad_rows).distinct()
+
+display(raw_orders.select("order_id", "customer_id", "status", "amount", "order_ts"))  # noqa: F821
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## clean_orders — normalize into the silver shape
+# MAGIC Trims and lower-cases `status`, casts `amount` to `decimal(18,2)` and
+# MAGIC `order_ts` to a timestamp, and derives `order_date`.
 
 # COMMAND ----------
 
 cleaned = transforms.clean_orders(raw_orders)
-display(cleaned)  # noqa: F821
+display(cleaned.select("order_id", "customer_id", "status", "amount", "order_ts", "order_date"))  # noqa: F821
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## apply_expectations — the same predicates DLT enforces
-# MAGIC The row with a NULL `customer_id` is dropped, mirroring
-# MAGIC `@dlt.expect_all_or_drop(ORDER_EXPECTATIONS)` in the silver layer.
+# MAGIC `ORDER_EXPECTATIONS` is one dict, enforced by
+# MAGIC `@dlt.expect_all_or_drop` in the pipeline and by pytest locally. Here it
+# MAGIC is applied by hand so you can see exactly which rows it removes.
 
 # COMMAND ----------
 
+print(transforms.ORDER_EXPECTATIONS)
 validated = transforms.apply_expectations(cleaned, transforms.ORDER_EXPECTATIONS)
-display(validated)  # noqa: F821
+print(f"{cleaned.count()} rows in -> {validated.count()} rows kept")
+display(validated.select("order_id", "customer_id", "status", "amount", "order_date"))  # noqa: F821
 
 # COMMAND ----------
 
@@ -71,4 +94,4 @@ display(validated)  # noqa: F821
 
 # COMMAND ----------
 
-display(transforms.daily_revenue(validated))  # noqa: F821
+display(transforms.daily_revenue(validated).orderBy(F.col("order_date").desc()))  # noqa: F821
