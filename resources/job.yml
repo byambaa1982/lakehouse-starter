@@ -14,7 +14,9 @@ resources:
           notebook_task:
             notebook_path: ../src/jobs/seed_sample_data.py
             base_parameters:
-              raw_path: /Volumes/${var.catalog}/${var.schema}/raw
+              # Same volume the pipeline reads. Must be the resource reference:
+              # ${var.schema} is not the deployed schema name in dev mode.
+              raw_path: ${resources.volumes.raw.volume_path}
         - task_key: refresh_pipeline
           depends_on:
             - task_key: seed_sample_data

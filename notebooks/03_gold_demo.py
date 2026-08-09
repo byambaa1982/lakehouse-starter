@@ -1,72 +1,117 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 03_gold.py — interactive demo
+# MAGIC # 03_gold — business aggregates, recomputed from the real silver tables
 # MAGIC
-# MAGIC The real gold layer (`src/dlt_pipelines/03_gold.py`) reads the silver tables
-# MAGIC and materializes business aggregates. This notebook runs the same
-# MAGIC `transforms` functions on an in-memory silver-shaped sample: revenue per day
-# MAGIC and lifetime value per current customer.
+# MAGIC The gold layer (`src/dlt_pipelines/03_gold.py`) is two `@dlt.table`
+# MAGIC declarations that call `transforms.daily_revenue` and
+# MAGIC `transforms.customer_revenue`. This notebook reads the **real
+# MAGIC `silver_orders` and `silver_customers` tables**, runs those same functions,
+# MAGIC and reconciles the result against the `gold_*` tables the pipeline wrote.
 
 # COMMAND ----------
 
 import os
 import sys
 
-# Make src/ importable when this notebook runs from a Git folder.
-notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
-project_root = os.path.dirname(os.path.dirname(notebook_path))
-sys.path.insert(0, f"/Workspace{project_root}/src")
+dbutils.widgets.text("catalog", "dev_catalog")  # noqa: F821 - `dbutils` is provided by the notebook runtime
+dbutils.widgets.text("schema", "lakehouse_starter")  # noqa: F821
+dbutils.widgets.text("source_root", "")  # noqa: F821 - override if src/ lives elsewhere
+
+CATALOG = dbutils.widgets.get("catalog")  # noqa: F821
+SCHEMA = dbutils.widgets.get("schema")  # noqa: F821
+
+
+def project_root() -> str:
+    """Locate the repo root so `src/` is importable (see 02_silver_demo)."""
+    override = dbutils.widgets.get("source_root").rstrip("/")  # noqa: F821
+    if override:
+        return override
+    path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
+    return f"/Workspace{os.path.dirname(os.path.dirname(path))}"
+
+
+sys.path.insert(0, f"{project_root()}/src")
+
+from pyspark.sql import functions as F  # noqa: E402
 
 from lakehouse_starter import transforms  # noqa: E402
 
-# COMMAND ----------
+spark.sql(f"USE CATALOG {CATALOG}")  # noqa: F821 - `spark` is provided by the notebook runtime
+spark.sql(f"USE SCHEMA {SCHEMA}")  # noqa: F821
 
-# MAGIC %md
-# MAGIC ## Silver-shaped inputs
-
-# COMMAND ----------
-
-silver_orders = transforms.clean_orders(
-    spark.createDataFrame(  # noqa: F821 - `spark` is provided by the notebook runtime
-        [
-            ("o-1", "c-1", "completed", "120.50", "2026-08-01T10:15:00"),
-            ("o-2", "c-1", "completed", "80.00", "2026-08-01T18:30:00"),
-            ("o-3", "c-2", "cancelled", "45.99", "2026-08-02T09:00:00"),
-            ("o-4", "c-2", "completed", "300.00", "2026-08-02T14:45:00"),
-            ("o-5", "c-3", "pending", "10.00", "2026-08-03T08:20:00"),
-        ],
-        ["order_id", "customer_id", "status", "amount", "order_ts"],
-    )
-)
-
-current_customers = spark.createDataFrame(  # noqa: F821
-    [
-        ("c-1", "Alice", "alice@new.com"),
-        ("c-2", "Bob", "bob@mail.com"),
-        ("c-3", "Chris", "chris@mail.com"),
-        ("c-4", "Diana", "diana@mail.com"),
-    ],
-    ["customer_id", "name", "email"],
-)
+silver_orders = spark.table("silver_orders")  # noqa: F821
+current_customers = transforms.current_customers(spark.table("silver_customers"))  # noqa: F821
+print(f"{CATALOG}.{SCHEMA}: {silver_orders.count()} silver orders, {current_customers.count()} current customers")
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## gold_daily_revenue — revenue, volume, and cancellations per day
-# MAGIC Only completed orders count toward revenue; cancellations are tracked
-# MAGIC separately so the business can watch the cancellation rate.
+# MAGIC Only `completed` orders count toward revenue; cancellations are tracked
+# MAGIC separately so the business can watch the cancellation rate rather than
+# MAGIC having it silently netted out of the total.
 
 # COMMAND ----------
 
-display(transforms.daily_revenue(silver_orders))  # noqa: F821
+daily_revenue = transforms.daily_revenue(silver_orders)
+display(daily_revenue.orderBy(F.col("order_date").desc()))  # noqa: F821
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## gold_customer_revenue — lifetime value per current customer
-# MAGIC Diana has no completed orders but keeps a row (left join) with zeros,
-# MAGIC so BI tools see the whole customer base, not just buyers.
+# MAGIC A left join, so customers with no completed orders keep a row with zeros
+# MAGIC and BI tools see the whole customer base, not just buyers.
 
 # COMMAND ----------
 
-display(transforms.customer_revenue(silver_orders, current_customers))  # noqa: F821
+customer_revenue = transforms.customer_revenue(silver_orders, current_customers)
+display(customer_revenue.orderBy(F.col("lifetime_value").desc()).limit(25))  # noqa: F821
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC Customers who exist in the dimension but have never completed an order —
+# MAGIC the rows a plain inner join would have dropped.
+
+# COMMAND ----------
+
+display(customer_revenue.filter(F.col("completed_orders") == 0).limit(25))  # noqa: F821
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Reconcile against the tables the pipeline actually wrote
+# MAGIC Same functions, same inputs — so the recomputed frames should be identical
+# MAGIC to the published `gold_*` tables. `exceptAll` in both directions catches
+# MAGIC drift in either.
+
+# COMMAND ----------
+
+
+def reconcile(name: str, recomputed, columns: list[str]) -> None:
+    published = spark.table(name).select(*columns)  # noqa: F821
+    mine = recomputed.select(*columns)
+    only_published = published.exceptAll(mine).count()
+    only_recomputed = mine.exceptAll(published).count()
+    status = "MATCH" if only_published == only_recomputed == 0 else "MISMATCH"
+    print(
+        f"{name:22s} published={published.count():6d}  recomputed={mine.count():6d}  "
+        f"only_in_published={only_published}  only_in_notebook={only_recomputed}  -> {status}"
+    )
+
+
+reconcile("gold_daily_revenue", daily_revenue, ["order_date", "revenue", "order_count", "cancelled_count"])
+reconcile(
+    "gold_customer_revenue",
+    customer_revenue,
+    ["customer_id", "lifetime_value", "completed_orders"],
+)
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC A mismatch here means the deployed pipeline is running older code than this
+# MAGIC repo — redeploy with `databricks bundle deploy -t dev` and refresh the
+# MAGIC pipeline. Next: `04_pipeline_observability` reads the DLT event log to show
+# MAGIC expectation pass/fail counts and update outcomes over time.

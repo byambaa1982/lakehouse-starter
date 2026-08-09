@@ -3,7 +3,9 @@ name = "lakehouse-starter"
 version = "0.1.0"
 description = "Production-grade Databricks Asset Bundles template: DLT medallion pipeline, CDC/SCD2, locally testable PySpark, CI/CD"
 readme = "README.md"
-requires-python = ">=3.10"
+# Upper bound tracks pyspark<4, which ships no Python 3.13 wheel — installing
+# there yields a venv where every Spark test dies in the worker.
+requires-python = ">=3.10,<3.13"
 license = { text = "MIT" }
 authors = [{ name = "Byamba Enkhbat" }]
 

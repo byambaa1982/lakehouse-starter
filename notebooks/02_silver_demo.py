@@ -1,70 +1,160 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 02_silver.py — interactive demo
+# MAGIC # 02_silver — the same transforms, run against real bronze data
 # MAGIC
-# MAGIC The real silver layer (`src/dlt_pipelines/02_silver.py`) declares DLT tables,
-# MAGIC expectations, and CDC wiring. The transformations themselves live in
-# MAGIC `src/lakehouse_starter/transforms.py`. This notebook runs those same
-# MAGIC functions interactively: cleaning, validating, and reducing an SCD Type 2
-# MAGIC customer dimension to its current rows.
+# MAGIC The silver layer (`src/dlt_pipelines/02_silver.py`) is thin on purpose: it
+# MAGIC declares tables, attaches `ORDER_EXPECTATIONS`, and wires CDC. The logic
+# MAGIC lives in `src/lakehouse_starter/transforms.py`.
+# MAGIC
+# MAGIC This notebook reads the **real `bronze_orders` table**, runs those same
+# MAGIC functions on it, and checks the result against the `silver_orders` table
+# MAGIC DLT produced. If the two disagree, the notebook says so — that is a much
+# MAGIC more useful demo than a hand-written DataFrame that always agrees.
 
 # COMMAND ----------
 
 import os
 import sys
 
-# Make src/ importable when this notebook runs from a Git folder.
-notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
-project_root = os.path.dirname(os.path.dirname(notebook_path))
-sys.path.insert(0, f"/Workspace{project_root}/src")
+dbutils.widgets.text("catalog", "dev_catalog")  # noqa: F821 - `dbutils` is provided by the notebook runtime
+dbutils.widgets.text("schema", "lakehouse_starter")  # noqa: F821
+dbutils.widgets.text("source_root", "")  # noqa: F821 - override if src/ lives elsewhere
+
+CATALOG = dbutils.widgets.get("catalog")  # noqa: F821
+SCHEMA = dbutils.widgets.get("schema")  # noqa: F821
+
+
+def project_root() -> str:
+    """Locate the repo root so `src/` is importable.
+
+    Works from a Git folder and from a bundle-deployed job, where the notebook
+    sits in <root>/notebooks/. The `source_root` widget overrides both.
+    """
+    override = dbutils.widgets.get("source_root").rstrip("/")  # noqa: F821
+    if override:
+        return override
+    path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
+    return f"/Workspace{os.path.dirname(os.path.dirname(path))}"
+
+
+sys.path.insert(0, f"{project_root()}/src")
+
+from pyspark.sql import functions as F  # noqa: E402
 
 from lakehouse_starter import transforms  # noqa: E402
 
+spark.sql(f"USE CATALOG {CATALOG}")  # noqa: F821 - `spark` is provided by the notebook runtime
+spark.sql(f"USE SCHEMA {SCHEMA}")  # noqa: F821
+print(f"Reading {CATALOG}.{SCHEMA} with transforms from {project_root()}/src")
+
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Clean and validate orders — same logic DLT applies
+# MAGIC ## Bronze in, silver out — recomputed here
+# MAGIC `clean_orders` normalizes status casing, casts `amount` to
+# MAGIC `decimal(18,2)`, and derives `order_date`. `apply_expectations` applies the
+# MAGIC exact predicates DLT enforces with `@dlt.expect_all_or_drop`.
 
 # COMMAND ----------
 
-raw_orders = spark.createDataFrame(  # noqa: F821 - `spark` is provided by the notebook runtime
-    [
-        ("o-1", "c-1", "COMPLETED ", "120.50", "2026-08-01T10:15:00"),
-        ("o-2", "c-1", "completed", "80.00", "2026-08-01T18:30:00"),
-        ("o-3", "c-2", "Cancelled", "45.99", "2026-08-02T09:00:00"),
-        ("o-4", None, "completed", "10.00", "2026-08-03T08:20:00"),
-        ("o-5", "c-3", "pending", "-5.00", "2026-08-03T11:00:00"),
+bronze_orders = spark.table("bronze_orders")  # noqa: F821
+cleaned = transforms.clean_orders(bronze_orders)
+recomputed_silver = transforms.apply_expectations(cleaned, transforms.ORDER_EXPECTATIONS)
+
+display(recomputed_silver.select("order_id", "customer_id", "status", "amount", "order_ts", "order_date").limit(20))  # noqa: F821
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Which rows get dropped, and by which rule
+# MAGIC Every expectation evaluated against real bronze rows. `failed` is what
+# MAGIC `expect_all_or_drop` removes; `04_pipeline_observability` reads the same
+# MAGIC numbers back out of the DLT event log.
+
+# COMMAND ----------
+
+expectation_report = cleaned.select(
+    *[
+        F.sum((~F.expr(predicate).eqNullSafe(True)).cast("int")).alias(f"failed__{name}")
+        for name, predicate in transforms.ORDER_EXPECTATIONS.items()
     ],
-    ["order_id", "customer_id", "status", "amount", "order_ts"],
+    F.count("*").alias("bronze_rows"),
 )
-
-silver_orders = transforms.apply_expectations(
-    transforms.clean_orders(raw_orders), transforms.ORDER_EXPECTATIONS
-)
-display(silver_orders)  # noqa: F821
+display(expectation_report)  # noqa: F821
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC Two rows were dropped, exactly as `@dlt.expect_all_or_drop` would:
-# MAGIC `o-4` (NULL customer_id) and `o-5` (non-positive amount).
+# MAGIC The offending rows themselves — useful when a producer changes its payload
+# MAGIC and the drop count suddenly jumps.
+
+# COMMAND ----------
+
+kept = " AND ".join(f"({p})" for p in transforms.ORDER_EXPECTATIONS.values())
+display(  # noqa: F821
+    cleaned.filter(~F.expr(kept).eqNullSafe(True))
+    .select("order_id", "customer_id", "status", "amount", "order_ts", "_source_file")
+    .limit(50)
+)
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## SCD Type 2 → current customers
-# MAGIC `apply_changes(stored_as_scd_type=2)` maintains `__START_AT` / `__END_AT`;
-# MAGIC the current version of each customer has `__END_AT IS NULL`.
+# MAGIC ## Does the DLT table match what these functions produce?
+# MAGIC `silver_orders` was written by the pipeline; `recomputed_silver` was just
+# MAGIC derived from bronze in this notebook. Same inputs, same code — the counts
+# MAGIC should match.
 
 # COMMAND ----------
 
-customers_scd2 = spark.createDataFrame(  # noqa: F821
-    [
-        ("c-1", "Alice", "alice@old.com", "2026-07-01", "2026-07-20"),
-        ("c-1", "Alice", "alice@new.com", "2026-07-20", None),
-        ("c-2", "Bob", "bob@mail.com", "2026-07-05", None),
-    ],
-    ["customer_id", "name", "email", "__START_AT", "__END_AT"],
+silver_orders = spark.table("silver_orders")  # noqa: F821
+bronze_count = bronze_orders.count()
+recomputed_count = recomputed_silver.count()
+silver_count = silver_orders.count()
+
+print(f"bronze_orders rows          : {bronze_count}")
+print(f"recomputed here (this NB)   : {recomputed_count}   (dropped {bronze_count - recomputed_count})")
+print(f"silver_orders table (DLT)   : {silver_count}")
+print("MATCH" if recomputed_count == silver_count else "MISMATCH — pipeline and transforms have drifted")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## SCD Type 2 — real history, not a mock
+# MAGIC `apply_changes(stored_as_scd_type=2)` maintains `__START_AT` / `__END_AT`
+# MAGIC on `silver_customers`. Customers with more than one version are the ones
+# MAGIC whose CDC feed carried an UPDATE.
+
+# COMMAND ----------
+
+silver_customers = spark.table("silver_customers")  # noqa: F821
+versions_per_customer = silver_customers.groupBy("customer_id").agg(F.count("*").alias("versions"))
+display(versions_per_customer.orderBy(F.col("versions").desc()).limit(20))  # noqa: F821
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC Full history for `C0001` — the seeder guarantees it receives an UPDATE on
+# MAGIC every run after the first, so its row count here grows run over run. The
+# MAGIC row with `__END_AT IS NULL` is the current one.
+
+# COMMAND ----------
+
+display(  # noqa: F821
+    silver_customers.filter(F.col("customer_id") == "C0001")
+    .select("customer_id", "name", "email", "tier", "__START_AT", "__END_AT")
+    .orderBy("__START_AT")
 )
 
-display(transforms.current_customers(customers_scd2))  # noqa: F821
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## current_customers — collapse the dimension to today's truth
+# MAGIC This is exactly what the gold layer joins against.
+
+# COMMAND ----------
+
+current = transforms.current_customers(silver_customers)
+print(f"silver_customers rows (all versions): {silver_customers.count()}")
+print(f"current customers                   : {current.count()}")
+display(current.orderBy("customer_id").limit(20))  # noqa: F821
