@@ -9,13 +9,15 @@
 
 # COMMAND ----------
 
+import os
 import sys
-from pathlib import Path
 
 # Make src/ importable when this notebook runs from a Git folder.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()  # noqa: F821
+project_root = os.path.dirname(os.path.dirname(notebook_path))
+sys.path.insert(0, f"/Workspace{project_root}/src")
 
-from lakehouse_starter import transforms
+from lakehouse_starter import transforms  # noqa: E402
 
 # COMMAND ----------
 
