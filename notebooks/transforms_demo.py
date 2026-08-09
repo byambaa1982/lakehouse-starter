@@ -16,13 +16,40 @@ import os
 import sys
 
 dbutils.widgets.text("catalog", "dev_catalog")  # noqa: F821 - `dbutils` is provided by the notebook runtime
-dbutils.widgets.text("schema", "lakehouse_starter")  # noqa: F821
+dbutils.widgets.text("schema", "")  # noqa: F821 - blank = find the schema automatically
 dbutils.widgets.text("source_root", "")  # noqa: F821
 dbutils.widgets.text("sample_rows", "10")  # noqa: F821
 
 CATALOG = dbutils.widgets.get("catalog")  # noqa: F821
-SCHEMA = dbutils.widgets.get("schema")  # noqa: F821
 SAMPLE_ROWS = int(dbutils.widgets.get("sample_rows"))  # noqa: F821
+
+
+def resolve_schema(catalog: str, requested: str) -> str:
+    """Return the schema holding the medallion tables (see 02_silver_demo)."""
+    if requested:
+        return requested
+    candidates = spark.sql(  # noqa: F821 - `spark` is provided by the notebook runtime
+        f"""
+        SELECT table_schema, COUNT(*) AS matched
+        FROM {catalog}.information_schema.tables
+        WHERE table_name IN ('bronze_orders', 'silver_orders', 'gold_daily_revenue')
+        GROUP BY table_schema
+        ORDER BY matched DESC, table_schema
+        """
+    ).collect()
+    if not candidates:
+        raise RuntimeError(
+            f"No lakehouse-starter tables found in catalog `{catalog}`. Deploy and run the "
+            "pipeline first (`databricks bundle run lakehouse_job -t dev`, or the 00_setup "
+            "notebook), or point the `catalog` widget at the right catalog."
+        )
+    if len(candidates) > 1:
+        others = ", ".join(row.table_schema for row in candidates[1:])
+        print(
+            f"Note: several schemas match ({others}); using `{candidates[0].table_schema}`. "
+            "Set the `schema` widget to override."
+        )
+    return candidates[0].table_schema
 
 
 def project_root() -> str:
@@ -40,6 +67,7 @@ from pyspark.sql import functions as F  # noqa: E402
 
 from lakehouse_starter import transforms  # noqa: E402
 
+SCHEMA = resolve_schema(CATALOG, dbutils.widgets.get("schema").strip())  # noqa: F821
 spark.sql(f"USE CATALOG {CATALOG}")  # noqa: F821 - `spark` is provided by the notebook runtime
 spark.sql(f"USE SCHEMA {SCHEMA}")  # noqa: F821
 
