@@ -13,7 +13,7 @@
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "main")  # noqa: F821 - `dbutils` is provided by the notebook runtime
+dbutils.widgets.text("catalog", "dev_catalog")  # noqa: F821 - `dbutils` is provided by the notebook runtime
 dbutils.widgets.text("schema", "lakehouse_starter")  # noqa: F821
 
 CATALOG = dbutils.widgets.get("catalog")  # noqa: F821
